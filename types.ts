@@ -65,4 +65,7 @@ export interface Driver {
   status: 'active' | 'idle' | 'break';
   vehicleId: string;
   rating: number;
+  currentLat?: number;
+  currentLng?: number;
+  routeProgress?: number; // 0 to 1 progress along the current route
 }

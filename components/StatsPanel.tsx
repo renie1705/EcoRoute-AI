@@ -79,7 +79,7 @@ const StatsPanel: React.FC<StatsPanelProps> = ({ stats, routes, darkMode }) => {
         />
       </div>
 
-      <div className="bg-white dark:bg-slate-900 p-5 sm:p-6 rounded-2xl shadow-[0_2px_10px_rgba(0,0,0,0.03)] border border-gray-100 dark:border-slate-800">
+      <div className="bg-white dark:bg-slate-900 p-5 sm:p-6 rounded-2xl shadow-[0_2px_10px_rgba(0,0,0,0.03)] border border-gray-100 dark:border-slate-800 min-w-0">
         <div className="flex justify-between items-center mb-6">
           <h3 className="text-gray-800 dark:text-white font-bold text-sm flex items-center">
             <Truck size={16} className="mr-2 text-gray-400"/>
@@ -89,8 +89,8 @@ const StatsPanel: React.FC<StatsPanelProps> = ({ stats, routes, darkMode }) => {
             {routes.length} Active Vehicles
           </span>
         </div>
-        <div className="h-48 w-full">
-          <ResponsiveContainer width="100%" height="100%">
+        <div className="h-48 w-full min-w-0 min-h-0">
+          <ResponsiveContainer width="100%" height="100%" debounce={50}>
             <BarChart data={chartData} margin={{ top: 0, right: 0, left: -20, bottom: 0 }}>
               <XAxis 
                 dataKey="name" 

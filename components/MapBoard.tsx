@@ -1,8 +1,8 @@
 import React, { useEffect, useState, useMemo } from 'react';
 import { MapContainer, TileLayer, Marker, Popup, Polyline, useMap, CircleMarker, Tooltip as LeafletTooltip } from 'react-leaflet';
 import L from 'leaflet';
-import { Bin, Route } from '../types';
-import { Layers, Map as MapIcon, AlertCircle, Eye, EyeOff, Activity } from 'lucide-react';
+import { Bin, Route, Driver } from '../types';
+import { Layers, Map as MapIcon, AlertCircle, Eye, EyeOff, Activity, Truck } from 'lucide-react';
 
 // Fix for default Leaflet icons in React
 // @ts-ignore
@@ -14,22 +14,36 @@ L.Icon.Default.mergeOptions({
 });
 
 // Custom Icons
-const createCustomIcon = (color: string, type: 'bin' | 'depot') => {
-  const svg = type === 'bin' 
-    ? `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="${color}" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1.1-.9 2-2 2H7c-1.1 0-2-.9-2-2V6"/><path d="M8 6V4c0-1.1.9-2 2-2h4c1.1 0 2 .9 2 2v2"/></svg>`
-    : `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 24 24" fill="${color}" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>`;
+const createCustomIcon = (color: string, type: 'bin' | 'depot' | 'truck') => {
+  let svg = '';
+  if (type === 'bin') {
+    svg = `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="${color}" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1.1-.9 2-2 2H7c-1.1 0-2-.9-2-2V6"/><path d="M8 6V4c0-1.1.9-2 2-2h4c1.1 0 2 .9 2 2v2"/></svg>`;
+  } else if (type === 'depot') {
+    svg = `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 24 24" fill="${color}" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>`;
+  } else if (type === 'truck') {
+    svg = `<svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 24 24" fill="${color}" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="filter: drop-shadow(0px 2px 3px rgba(0,0,0,0.3));"><path d="M14 18V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v11a1 1 0 0 0 1 1h2"/><circle cx="7" cy="18" r="2"/><path d="M9 18h5"/><path d="M16 18h3a1 1 0 0 0 1-1v-3.05a2 2 0 0 0-.66-1.48l-2.66-2.43a2 2 0 0 0-1.33-.51H14"/><circle cx="18" cy="18" r="2"/></svg>`;
+  }
   
   return L.divIcon({
     className: 'custom-icon',
     html: svg,
-    iconSize: type === 'bin' ? [24, 24] : [32, 32],
-    iconAnchor: type === 'bin' ? [12, 12] : [16, 16],
+    iconSize: type === 'depot' ? [32, 32] : type === 'truck' ? [28, 28] : [24, 24],
+    iconAnchor: type === 'depot' ? [16, 16] : type === 'truck' ? [14, 14] : [12, 12],
     popupAnchor: [0, -12]
   });
 };
 
 const isValidCoordinate = (lat: any, lng: any) => {
-  return typeof lat === 'number' && typeof lng === 'number' && Number.isFinite(lat) && Number.isFinite(lng);
+  return (
+    typeof lat === 'number' && 
+    typeof lng === 'number' && 
+    !isNaN(lat) && 
+    !isNaN(lng) && 
+    isFinite(lat) && 
+    isFinite(lng) &&
+    lat >= -90 && lat <= 90 &&
+    lng >= -180 && lng <= 180
+  );
 };
 
 interface MapBoardProps {
@@ -37,6 +51,7 @@ interface MapBoardProps {
   zoom: number;
   bins: Bin[];
   routes: Route[];
+  drivers: Driver[];
   depot: { lat: number; lng: number };
   darkMode: boolean;
 }
@@ -44,27 +59,28 @@ interface MapBoardProps {
 const MapUpdater: React.FC<{ center: { lat: number; lng: number }, zoom: number }> = ({ center, zoom }) => {
   const map = useMap();
   useEffect(() => {
+    // Robust check for NaN or invalid objects before calling flyTo
     if (isValidCoordinate(center.lat, center.lng)) {
       try {
         map.flyTo([center.lat, center.lng], zoom, {
           animate: true,
-          duration: 2.0
+          duration: 1.5
         });
       } catch (e) {
-        console.error("Map flyTo error:", e);
+        console.warn("Leaflet flyTo attempted with potentially invalid bounds:", e);
       }
     }
-  }, [center, zoom, map]);
+  }, [center.lat, center.lng, zoom, map]);
   return null;
 };
 
-const MapBoard: React.FC<MapBoardProps> = ({ center, zoom, bins, routes, depot, darkMode }) => {
+const MapBoard: React.FC<MapBoardProps> = ({ center, zoom, bins, routes, drivers, depot, darkMode }) => {
   const [viewMode, setViewMode] = useState<'pins' | 'density'>('pins');
   const [showCriticalOnly, setShowCriticalOnly] = useState(false);
   const [showRoutes, setShowRoutes] = useState(true);
 
-  // Validate Map Center
-  const safeCenter = isValidCoordinate(center.lat, center.lng) ? center : { lat: 0, lng: 0 };
+  // Validate Map Center for initial render
+  const safeCenter = isValidCoordinate(center.lat, center.lng) ? center : { lat: 37.7749, lng: -122.4194 };
 
   // Filter bins based on settings and validity
   const visibleBins = useMemo(() => {
@@ -113,8 +129,6 @@ const MapBoard: React.FC<MapBoardProps> = ({ center, zoom, bins, routes, depot, 
         {visibleBins.map((bin) => {
           const isCritical = bin.currentLoad > 80;
           const loadColor = isCritical ? '#ef4444' : bin.currentLoad > 50 ? '#f59e0b' : '#10b981';
-          
-          // Safety check for radius
           const safeCapacity = Number.isFinite(bin.capacity) ? bin.capacity : 100;
           const radius = 6 + (safeCapacity / 50);
 
@@ -148,7 +162,6 @@ const MapBoard: React.FC<MapBoardProps> = ({ center, zoom, bins, routes, depot, 
             );
           }
 
-          // Default Pins Mode
           return (
             <Marker 
               key={bin.id} 
@@ -174,7 +187,6 @@ const MapBoard: React.FC<MapBoardProps> = ({ center, zoom, bins, routes, depot, 
 
         {/* Routes */}
         {showRoutes && routes.map((route) => {
-            // Filter invalid points to prevent crashes
             const validPoints = route.points.filter(p => isValidCoordinate(p.lat, p.lng));
             if (validPoints.length < 2) return null;
 
@@ -185,7 +197,7 @@ const MapBoard: React.FC<MapBoardProps> = ({ center, zoom, bins, routes, depot, 
                 pathOptions={{ 
                   color: route.color, 
                   weight: 4, 
-                  opacity: 0.8,
+                  opacity: 0.4,
                   dashArray: '10, 5'
                 }}
               >
@@ -197,12 +209,46 @@ const MapBoard: React.FC<MapBoardProps> = ({ center, zoom, bins, routes, depot, 
               </Polyline>
             );
         })}
+
+        {/* Live Drivers Tracking */}
+        {drivers.map((driver) => {
+          if (!isValidCoordinate(driver.currentLat, driver.currentLng)) return null;
+          const route = routes.find(r => r.truckId === driver.vehicleId);
+          const color = route ? route.color : '#64748b';
+
+          return (
+            <Marker 
+              key={driver.id} 
+              position={[driver.currentLat!, driver.currentLng!]}
+              icon={createCustomIcon(color, 'truck')}
+              zIndexOffset={500}
+            >
+              <Popup>
+                <div className="p-1">
+                  <h3 className="font-bold text-slate-800 text-sm mb-0.5">{driver.name}</h3>
+                  <div className="text-[10px] text-slate-500 font-mono mb-2 uppercase tracking-tight">{driver.vehicleId}</div>
+                  <div className="flex items-center text-xs text-slate-600 mb-1">
+                    <span className="w-16">Status:</span>
+                    <span className="font-bold text-emerald-600 flex items-center">
+                      <div className="w-1.5 h-1.5 rounded-full bg-emerald-500 mr-1.5 animate-pulse"></div>
+                      On Duty
+                    </span>
+                  </div>
+                  <div className="flex items-center text-xs text-slate-600">
+                    <span className="w-16">Rating:</span>
+                    <span className="font-bold">⭐ {driver.rating.toFixed(1)}</span>
+                  </div>
+                </div>
+              </Popup>
+              <LeafletTooltip direction="top" offset={[0, -10]} opacity={0.9}>
+                 <div className="px-1 text-[10px] font-bold uppercase tracking-widest">{driver.vehicleId}</div>
+              </LeafletTooltip>
+            </Marker>
+          );
+        })}
       </MapContainer>
 
-      {/* Interactive Map Controls */}
       <div className="absolute bottom-20 md:bottom-6 left-6 z-[1000] flex flex-col space-y-2">
-        
-        {/* View Mode Toggle */}
         <div className="bg-white/90 dark:bg-slate-900/90 backdrop-blur-sm p-1.5 rounded-lg shadow-lg border border-slate-200 dark:border-slate-800 flex flex-col space-y-1">
           <button 
             onClick={() => setViewMode('pins')}
@@ -220,10 +266,9 @@ const MapBoard: React.FC<MapBoardProps> = ({ center, zoom, bins, routes, depot, 
           </button>
         </div>
 
-        {/* Filter & Layers Toggle */}
         <div className="bg-white/90 dark:bg-slate-900/90 backdrop-blur-sm p-3 rounded-lg shadow-lg border border-slate-200 dark:border-slate-800 flex flex-col space-y-3 min-w-[50px] sm:min-w-[140px]">
-          <div className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider flex items-center justify-center sm:justify-start">
-            <Layers size={10} className="mr-0 sm:mr-1.5"/> <span className="hidden sm:inline">Filters</span>
+          <div className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest flex items-center justify-center sm:justify-start">
+            <Layers size={10} className="mr-0 sm:mr-1.5"/> <span className="hidden sm:inline">Layers</span>
           </div>
           
           <button 
@@ -231,7 +276,7 @@ const MapBoard: React.FC<MapBoardProps> = ({ center, zoom, bins, routes, depot, 
             className={`flex items-center justify-center sm:justify-between text-xs font-medium transition-colors ${showCriticalOnly ? 'text-rose-600' : 'text-slate-600 dark:text-slate-300'}`}
             title="Critical Only"
           >
-            <span className="flex items-center"><AlertCircle size={14} className="mr-0 sm:mr-2"/> <span className="hidden sm:inline">Critical Only</span></span>
+            <span className="flex items-center"><AlertCircle size={14} className="mr-0 sm:mr-2"/> <span className="hidden sm:inline">Critical Bins</span></span>
             <div className={`hidden sm:block w-8 h-4 rounded-full relative transition-colors ${showCriticalOnly ? 'bg-rose-500' : 'bg-slate-200 dark:bg-slate-700'}`}>
                <div className={`absolute top-0.5 left-0.5 w-3 h-3 bg-white rounded-full transition-transform ${showCriticalOnly ? 'translate-x-4' : ''}`}></div>
             </div>
@@ -244,7 +289,7 @@ const MapBoard: React.FC<MapBoardProps> = ({ center, zoom, bins, routes, depot, 
           >
             <span className="flex items-center">
               {showRoutes ? <Eye size={14} className="mr-0 sm:mr-2"/> : <EyeOff size={14} className="mr-0 sm:mr-2"/>}
-              <span className="hidden sm:inline">Truck Routes</span>
+              <span className="hidden sm:inline">Collection Lines</span>
             </span>
              <div className={`hidden sm:block w-8 h-4 rounded-full relative transition-colors ${showRoutes ? 'bg-indigo-500' : 'bg-slate-200 dark:bg-slate-700'}`}>
                <div className={`absolute top-0.5 left-0.5 w-3 h-3 bg-white rounded-full transition-transform ${showRoutes ? 'translate-x-4' : ''}`}></div>

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { Bin, Route, OptimizationSettings, OptimizationStats, AiInsight } from './types';
+import { Bin, Route, OptimizationSettings, OptimizationStats, AiInsight, Driver } from './types';
 import { GENERATE_MOCK_BINS, GENERATE_INDIA_DATASET, INITIAL_SETTINGS, DEFAULT_CENTER, INDIA_CENTER, DEFAULT_ZOOM, INDIA_ZOOM } from './constants';
 import { solveVRP, calculateStats } from './services/vrpEngine';
 import { analyzeRoutesWithGemini } from './services/geminiService';
@@ -25,7 +25,7 @@ const TabButton: React.FC<TabButtonProps> = ({ id, label, icon: Icon, disabled =
     <button 
       onClick={() => onClick(id)}
       disabled={disabled}
-      className={`group relative flex items-center w-full px-4 py-3 rounded-xl transition-all duration-200 text-left mb-1 ${
+      className={`group relative flex items-center w-full px-4 py-3 rounded-xl transition-all duration-200 text-left ${
         activeTab === id 
           ? 'bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white font-semibold shadow-sm ring-1 ring-slate-200 dark:ring-slate-700' 
           : 'text-slate-500 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800/50 hover:text-slate-900 dark:hover:text-slate-200'
@@ -58,11 +58,11 @@ const App: React.FC = () => {
   const [activeTab, setActiveTab] = useState<TabId>('settings');
   const [mapCenter, setMapCenter] = useState(DEFAULT_CENTER);
   const [zoom, setZoom] = useState(DEFAULT_ZOOM);
-  const [isFullScreen, setIsFullScreen] = useState(false); // Sidebar Full Screen
-  const [isMapFullScreen, setIsMapFullScreen] = useState(false); // Map Full Screen
-  const [mobileView, setMobileView] = useState<'dashboard' | 'map'>('dashboard'); // Mobile View Toggle
+  const [isFullScreen, setIsFullScreen] = useState(false); 
+  const [isMapFullScreen, setIsMapFullScreen] = useState(false); 
+  const [mobileView, setMobileView] = useState<'dashboard' | 'map'>('dashboard'); 
+  const [drivers, setDrivers] = useState<Driver[]>([]);
   
-  // Theme State
   const [darkMode, setDarkMode] = useState(() => {
     if (typeof window !== 'undefined') {
       return localStorage.getItem('theme') === 'dark';
@@ -70,18 +70,15 @@ const App: React.FC = () => {
     return false;
   });
 
-  // Live Telemetry States
   const [isLive, setIsLive] = useState(false);
   const [telemetryLogs, setTelemetryLogs] = useState<string[]>([]);
   const logsEndRef = useRef<HTMLDivElement>(null);
 
-  // Load initial data
   useEffect(() => {
     const initialBins = GENERATE_MOCK_BINS(40, DEFAULT_CENTER.lat, DEFAULT_CENTER.lng);
     setBins(initialBins);
   }, []);
 
-  // Handle Dark Mode
   useEffect(() => {
     if (darkMode) {
       document.documentElement.classList.add('dark');
@@ -92,12 +89,10 @@ const App: React.FC = () => {
     }
   }, [darkMode]);
 
-  // Scroll logs to bottom
   useEffect(() => {
     logsEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [telemetryLogs]);
 
-  // Trigger resize event when toggling full screen to ensure charts/map redraw
   useEffect(() => {
     const timer = setTimeout(() => {
       window.dispatchEvent(new Event('resize'));
@@ -105,7 +100,11 @@ const App: React.FC = () => {
     return () => clearTimeout(timer);
   }, [isFullScreen, isMapFullScreen, mobileView]);
 
-  // Live Telemetry Logic
+  const lerp = (start: number, end: number, t: number) => {
+    if (!Number.isFinite(start) || !Number.isFinite(end) || !Number.isFinite(t)) return start;
+    return start * (1 - t) + end * t;
+  };
+
   useEffect(() => {
     let interval: ReturnType<typeof setInterval>;
     const timeouts: ReturnType<typeof setTimeout>[] = [];
@@ -113,9 +112,7 @@ const App: React.FC = () => {
     if (isLive) {
       const isIndiaContext = Math.abs(mapCenter.lat - INDIA_CENTER.lat) < 5;
 
-      // SBM Simulation: Connect and Fetch
       if (!isIndiaContext) {
-            // Only start sequence if logs are empty (first run) or we aren't already connected
             if (telemetryLogs.length === 0 || !telemetryLogs[telemetryLogs.length - 1].includes('HTTP')) {
               const now = new Date().toLocaleTimeString();
               setTelemetryLogs(prev => [...prev, `[SYS] ${now} | Initializing SSL handshake with sbm.gov.in...`]);
@@ -140,77 +137,126 @@ const App: React.FC = () => {
                 setZoom(INDIA_ZOOM);
                 setSettings(indiaSettings);
                 
-                // Auto-calculate results for immediate visualization
                 setTelemetryLogs(prev => [...prev, `[SYS] ${new Date().toLocaleTimeString()} | Computing optimal logistics network...`]);
                 
-                // We use the local 'indiaSettings' object because setSettings is async
                 const optimizedRoutes = solveVRP(indiaBins, indiaSettings);
                 const computedStats = calculateStats(optimizedRoutes);
                 
                 setRoutes(optimizedRoutes);
                 setStats(computedStats);
+
+                const newDrivers: Driver[] = optimizedRoutes.map((r, i) => ({
+                    id: `DRV-${100 + i}`,
+                    name: `Driver ${i + 1}`,
+                    status: 'active',
+                    vehicleId: r.truckId,
+                    rating: 4.5 + (Math.random() * 0.5),
+                    currentLat: r.points[0]?.lat || INDIA_CENTER.lat,
+                    currentLng: r.points[0]?.lng || INDIA_CENTER.lng,
+                    routeProgress: 0
+                }));
+                setDrivers(newDrivers);
                 
                 setTelemetryLogs(prev => [...prev, `[SUCCESS] ${new Date().toLocaleTimeString()} | Routing Complete. Efficiency: ${computedStats.efficiency}%`]);
                 setActiveTab('stats'); 
               }, 3200));
             }
-      } else {
-        // Only start the data stream interval IF we are already in the India context
-        interval = setInterval(() => {
-          const timestamp = new Date().toLocaleTimeString([], { hour12: false });
-          
-          // Update Logs (SBM Only)
-          const regions = ['MH', 'DL', 'KA', 'TN', 'WB', 'TS', 'GJ', 'UP', 'RJ', 'KL', 'AP', 'MP'];
-          const statuses = ['Bin_Overflow', 'Collection_Pending', 'Vehicle_Arrived', 'Weighbridge_Sync'];
-          const randIdx = Math.floor(Math.random() * regions.length);
-          const region = regions[randIdx];
-          const status = statuses[Math.floor(Math.random() * statuses.length)];
-          const districtId = Math.floor(Math.random() * 75) + 1;
-          
-          if (Math.random() > 0.4) {
-              setTelemetryLogs(prev => {
-                const newLogs = [...prev, `[SBM_API] ${timestamp} | ${region}-DIST-${districtId} | ${status}`];
-                return newLogs.slice(-8); // Keep last 8 logs
-              });
-          }
-
-          // Update Bins (SBM Burst Mode)
-          setBins(currentBins => 
-            currentBins.map(bin => {
-                if (Math.random() > 0.9 && bin.currentLoad < 100) {
-                  // Higher jump for "regional report" updates
-                  const increment = Math.floor(Math.random() * 12) + 5;
-                  return { ...bin, currentLoad: Math.min(100, bin.currentLoad + increment) };
-                }
-              return bin;
-            })
-          );
-        }, 800); 
       }
+
+      interval = setInterval(() => {
+        const timestamp = new Date().toLocaleTimeString([], { hour12: false });
+        
+        setDrivers(currentDrivers => 
+          currentDrivers.map(driver => {
+            const route = routes.find(r => r.truckId === driver.vehicleId);
+            if (!route || route.points.length < 2) return driver;
+
+            let nextProgress = (driver.routeProgress ?? 0) + 0.005;
+            if (nextProgress >= 1) nextProgress = 0;
+
+            const pointsCount = route.points.length;
+            const floatIndex = nextProgress * (pointsCount - 1);
+            const index = Math.floor(floatIndex);
+            const t = floatIndex - index;
+
+            const p1 = route.points[index];
+            const p2 = route.points[Math.min(index + 1, pointsCount - 1)];
+
+            if (!p1 || !p2) return driver;
+
+            const newLat = lerp(p1.lat, p2.lat, t);
+            const newLng = lerp(p1.lng, p2.lng, t);
+
+            if (!Number.isFinite(newLat) || !Number.isFinite(newLng)) return driver;
+
+            return {
+              ...driver,
+              routeProgress: nextProgress,
+              currentLat: newLat,
+              currentLng: newLng
+            };
+          })
+        );
+
+        if (isIndiaContext) {
+            const regions = ['MH', 'DL', 'KA', 'TN', 'WB', 'TS', 'GJ', 'UP', 'RJ', 'KL', 'AP', 'MP'];
+            const statuses = ['Bin_Overflow', 'Collection_Pending', 'Vehicle_Arrived', 'Weighbridge_Sync'];
+            const randIdx = Math.floor(Math.random() * regions.length);
+            const region = regions[randIdx];
+            const status = statuses[Math.floor(Math.random() * statuses.length)];
+            const districtId = Math.floor(Math.random() * 75) + 1;
+            
+            if (Math.random() > 0.4) {
+                setTelemetryLogs(prev => {
+                  const newLogs = [...prev, `[SBM_API] ${timestamp} | ${region}-DIST-${districtId} | ${status}`];
+                  return newLogs.slice(-8); 
+                });
+            }
+
+            setBins(currentBins => 
+              currentBins.map(bin => {
+                  if (Math.random() > 0.9 && bin.currentLoad < 100) {
+                    const increment = Math.floor(Math.random() * 12) + 5;
+                    return { ...bin, currentLoad: Math.min(100, bin.currentLoad + increment) };
+                  }
+                return bin;
+              })
+            );
+        }
+      }, 100); 
     } else {
       setTelemetryLogs([]);
     }
     
-    // Cleanup function
     return () => {
       if (interval) clearInterval(interval);
       timeouts.forEach(clearTimeout);
     };
-  }, [isLive, mapCenter.lat]);
+  }, [isLive, mapCenter.lat, routes]);
 
   const handleOptimization = useCallback(() => {
     if (bins.length === 0) return;
     setIsOptimizing(true);
-    // Simulate processing time for UX
     setTimeout(() => {
       const optimizedRoutes = solveVRP(bins, settings);
       const computedStats = calculateStats(optimizedRoutes);
       setRoutes(optimizedRoutes);
       setStats(computedStats);
+
+      const newDrivers: Driver[] = optimizedRoutes.map((r, i) => ({
+          id: `DRV-${100 + i}`,
+          name: `Driver ${i + 1}`,
+          status: 'active',
+          vehicleId: r.truckId,
+          rating: 4.5 + (Math.random() * 0.5),
+          currentLat: r.points[0]?.lat ?? settings.depotLat,
+          currentLng: r.points[0]?.lng ?? settings.depotLng,
+          routeProgress: 0
+      }));
+      setDrivers(newDrivers);
+
       setIsOptimizing(false);
       setActiveTab('stats');
-      
-      // Clear old insights
       setInsights([]);
     }, 800);
   }, [bins, settings]);
@@ -230,6 +276,7 @@ const App: React.FC = () => {
     setMapCenter(DEFAULT_CENTER);
     setZoom(DEFAULT_ZOOM);
     setRoutes([]);
+    setDrivers([]);
     setStats(null);
     setInsights([]);
     setSettings(prev => ({
@@ -259,7 +306,6 @@ const App: React.FC = () => {
           if (cols.length >= 3) {
             const lat = parseFloat(cols[1]);
             const lng = parseFloat(cols[2]);
-            // Strict Validation Check
             if (Number.isFinite(lat) && Number.isFinite(lng) && !isNaN(lat) && !isNaN(lng)) {
                 newBins.push({
                   id: cols[0] || `bin-${idx}`,
@@ -275,35 +321,25 @@ const App: React.FC = () => {
 
         if (newBins.length > 0) {
             setBins(newBins);
-            setRoutes([]); // Clear routes on new data
+            setRoutes([]); 
+            setDrivers([]);
             setStats(null);
             
-            // Calculate new center based on data
             const avgLat = newBins.reduce((sum, b) => sum + b.lat, 0) / newBins.length;
             const avgLng = newBins.reduce((sum, b) => sum + b.lng, 0) / newBins.length;
             
             if (Number.isFinite(avgLat) && Number.isFinite(avgLng)) {
-              const newCenter = { lat: avgLat, lng: avgLng };
-              setMapCenter(newCenter);
-              setSettings(prev => ({
-                ...prev,
-                depotLat: avgLat,
-                depotLng: avgLng
-              }));
+              setMapCenter({ lat: avgLat, lng: avgLng });
+              setSettings(prev => ({ ...prev, depotLat: avgLat, depotLng: avgLng }));
             } else {
-               // Fallback if calculations fail to prevent map crash
                setMapCenter(DEFAULT_CENTER);
-               setSettings(prev => ({
-                 ...prev,
-                 depotLat: DEFAULT_CENTER.lat,
-                 depotLng: DEFAULT_CENTER.lng
-               }));
+               setSettings(prev => ({ ...prev, depotLat: DEFAULT_CENTER.lat, depotLng: DEFAULT_CENTER.lng }));
             }
             
             setZoom(DEFAULT_ZOOM); 
-            setActiveTab('data'); // Switch to data tab to show uploaded data
+            setActiveTab('data');
         } else {
-            alert('Invalid CSV format or data. Expected format: id,lat,lng,capacity,currentLoad');
+            alert('Invalid CSV format. Expected: id,lat,lng,capacity,currentLoad');
         }
       };
       reader.readAsText(file);
@@ -326,18 +362,17 @@ const App: React.FC = () => {
   const toggleSidebarFullScreen = () => {
     const newState = !isFullScreen;
     setIsFullScreen(newState);
-    if (newState) setIsMapFullScreen(false); // Disable map full screen if sidebar expands
+    if (newState) setIsMapFullScreen(false);
   };
 
   const toggleMapFullScreen = () => {
     const newState = !isMapFullScreen;
     setIsMapFullScreen(newState);
-    if (newState) setIsFullScreen(false); // Disable sidebar full screen if map expands
+    if (newState) setIsFullScreen(false);
   };
 
   return (
     <div className="flex h-[100dvh] w-full bg-slate-50 dark:bg-slate-950 overflow-hidden font-sans transition-colors duration-300">
-      {/* Sidebar - Dynamic Width */}
       <div className={`
         ${mobileView === 'dashboard' ? 'flex w-full h-full' : 'hidden'} 
         md:flex 
@@ -346,7 +381,6 @@ const App: React.FC = () => {
         overflow-y-auto custom-scrollbar
       `}>
         
-        {/* Header */}
         <div className="p-4 sm:p-6 pb-2">
           <div className="flex items-center justify-between mb-4">
             <div className="flex items-center space-x-3">
@@ -360,7 +394,6 @@ const App: React.FC = () => {
             </div>
             
             <div className="flex items-center space-x-1">
-              {/* Theme Toggle */}
               <button
                 onClick={() => setDarkMode(!darkMode)}
                 className="p-2 rounded-lg transition-colors text-slate-400 hover:text-amber-500 hover:bg-slate-100 dark:hover:bg-slate-800"
@@ -369,7 +402,6 @@ const App: React.FC = () => {
                 {darkMode ? <Sun size={20} /> : <Moon size={20} />}
               </button>
               
-              {/* Full Screen Toggle (Hidden on mobile) */}
               <button 
                  onClick={toggleSidebarFullScreen}
                  className={`hidden md:block p-2 rounded-lg transition-colors ${isFullScreen ? 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200' : 'text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'}`}
@@ -380,7 +412,6 @@ const App: React.FC = () => {
             </div>
           </div>
           
-          {/* Live Monitor Card */}
           <div className={`p-4 rounded-xl border transition-all duration-300 ${isLive ? 'bg-slate-900 border-slate-800 shadow-xl' : 'bg-white dark:bg-slate-850 border-slate-200 dark:border-slate-800 shadow-sm'}`}>
             <div className="flex items-center justify-between mb-3">
                <div className="flex items-center space-x-3">
@@ -402,7 +433,6 @@ const App: React.FC = () => {
                 </button>
             </div>
 
-            {/* Simulated Terminal Log */}
             <div className={`overflow-hidden transition-all duration-300 ${isLive ? 'max-h-52 opacity-100 mt-3 pt-3 border-t border-slate-700' : 'max-h-0 opacity-0'}`}>
                <div className="bg-black/40 rounded-lg p-2.5 font-mono text-[9px] h-24 overflow-hidden relative">
                  <div className="absolute top-0 right-0 p-1 text-slate-500 bg-slate-900/80 rounded-bl-lg z-10">
@@ -421,12 +451,9 @@ const App: React.FC = () => {
           </div>
         </div>
 
-        {/* Categorized Navigation */}
         <div className="px-4 sm:px-6 py-4 space-y-6">
-          
-          {/* Operations Group */}
           <div>
-            <div className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest mb-3 pl-3">Operations</div>
+            <div className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest mb-3 px-4">Operations</div>
             <div className="space-y-1">
               <TabButton id="settings" label="System Setup" icon={Settings} activeTab={activeTab} onClick={setActiveTab} />
               <TabButton id="data" label="Dataset Management" icon={Database} activeTab={activeTab} onClick={setActiveTab} />
@@ -434,9 +461,8 @@ const App: React.FC = () => {
             </div>
           </div>
 
-          {/* Intelligence Group */}
           <div>
-            <div className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest mb-3 pl-3">Intelligence</div>
+            <div className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest mb-3 px-4">Intelligence</div>
             <div className="space-y-1">
               <TabButton id="admin" label="Admin Console" icon={LayoutDashboard} badge={bins.filter(b => b.currentLoad > 90).length > 0} activeTab={activeTab} onClick={setActiveTab} />
               <TabButton id="insights" label="AI Insights" icon={Sparkles} disabled={!stats} activeTab={activeTab} onClick={setActiveTab} />
@@ -444,11 +470,9 @@ const App: React.FC = () => {
           </div>
         </div>
 
-        {/* Scrollable Content Area */}
         <div className={`flex-1 px-4 sm:px-6 py-2 transition-all duration-300 ${isFullScreen ? 'px-6 lg:px-24' : 'px-4 sm:px-6'} pb-40 md:pb-8`}>
           {activeTab === 'settings' && (
             <div className="space-y-8 animate-in pb-4 max-w-2xl mx-auto">
-              {/* Data Source Section */}
               <div className="space-y-4">
                 <div className="flex items-center text-xs font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest">
                   <Upload size={12} className="mr-2" /> Data Source
@@ -478,7 +502,6 @@ const App: React.FC = () => {
                 </div>
               </div>
 
-              {/* Parameters Section */}
               <div className="space-y-6">
                  <div className="flex items-center text-xs font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest">
                   <Settings size={12} className="mr-2" /> Fleet Configuration
@@ -523,7 +546,6 @@ const App: React.FC = () => {
                 </div>
               </div>
 
-              {/* Action Button */}
               <div className="pt-4">
                 <button 
                   onClick={handleOptimization}
@@ -619,7 +641,6 @@ const App: React.FC = () => {
                       <span>Generate Insights</span>
                     </button>
                   </div>
-                  {/* Decorative circles */}
                   <div className="absolute top-0 right-0 -mt-4 -mr-4 w-24 h-24 bg-white/10 rounded-full blur-xl"></div>
                   <div className="absolute bottom-0 left-0 -mb-4 -ml-4 w-20 h-20 bg-purple-500/20 rounded-full blur-lg"></div>
                 </div>
@@ -682,7 +703,6 @@ const App: React.FC = () => {
         </div>
       </div>
 
-      {/* Map Area */}
       <div className={`
         ${mobileView === 'map' ? 'block w-full h-full' : 'hidden'} 
         md:block md:flex-1 relative bg-slate-200 dark:bg-slate-950 transition-all duration-300 
@@ -694,14 +714,12 @@ const App: React.FC = () => {
           zoom={zoom} 
           bins={bins}
           routes={routes}
+          drivers={drivers}
           depot={{ lat: settings.depotLat, lng: settings.depotLng }}
           darkMode={darkMode}
         />
         
-        {/* Floating HUD Overlay */}
         <div className="absolute top-4 right-4 sm:top-6 sm:right-6 flex flex-col items-end space-y-3 pointer-events-none z-[1000]">
-          
-          {/* Map Full Screen Toggle (Hidden on mobile) */}
           <button 
              onClick={toggleMapFullScreen}
              className="hidden md:block pointer-events-auto bg-white/90 dark:bg-slate-900/90 backdrop-blur-sm p-2 rounded-lg shadow-lg text-slate-600 dark:text-slate-400 hover:text-blue-600 hover:bg-white dark:hover:text-blue-400 dark:hover:bg-slate-800 transition-all border border-slate-200 dark:border-slate-700"
@@ -719,29 +737,9 @@ const App: React.FC = () => {
                <span className="text-xs font-bold tracking-wider">SBM GOV LINK</span>
              </div>
           )}
-          
-          {stats && (
-            <div className="backdrop-blur-md bg-slate-900/80 dark:bg-slate-950/80 p-1.5 rounded-2xl shadow-2xl border border-white/10 animate-in pointer-events-auto max-w-[200px] sm:max-w-none">
-              <div className="flex flex-wrap sm:flex-nowrap justify-center items-center space-x-0 divide-x divide-white/10">
-                <div className="px-3 sm:px-5 py-2 text-center">
-                  <div className="text-[9px] sm:text-[10px] text-slate-400 font-bold uppercase tracking-wider mb-0.5">Vehicles</div>
-                  <div className="text-lg sm:text-xl font-bold text-white tabular-nums">{routes.length}</div>
-                </div>
-                <div className="px-3 sm:px-5 py-2 text-center">
-                  <div className="text-[9px] sm:text-[10px] text-slate-400 font-bold uppercase tracking-wider mb-0.5">Total Dist</div>
-                  <div className="text-lg sm:text-xl font-bold text-white tabular-nums">{stats.totalDistance}<span className="text-xs font-normal text-slate-500 ml-0.5">km</span></div>
-                </div>
-                <div className="px-3 sm:px-5 py-2 text-center">
-                  <div className="text-[9px] sm:text-[10px] text-emerald-400/80 font-bold uppercase tracking-wider mb-0.5">Savings</div>
-                  <div className="text-lg sm:text-xl font-bold text-emerald-400 tabular-nums">{stats.fuelSaved}<span className="text-xs font-normal text-emerald-600/80 ml-0.5">L</span></div>
-                </div>
-              </div>
-            </div>
-          )}
         </div>
       </div>
 
-      {/* Mobile Bottom Navigation */}
       <div className="md:hidden fixed bottom-0 left-0 right-0 h-16 bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 z-50 flex justify-around items-center px-2 pb-4">
          <button 
            onClick={() => setMobileView('dashboard')}
