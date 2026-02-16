@@ -1,0 +1,5 @@
+{
+  "name": "EcoRoute AI - Smart Garbage Collection",
+  "description": "A smart route optimization system for garbage collection. Visualizes bin locations, optimizes truck routes using VRP algorithms, and provides AI-driven efficiency insights.",
+  "requestFramePermissions": []
+}
